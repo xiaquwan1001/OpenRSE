@@ -124,18 +124,38 @@ def kuaisar(data, view, training):
         .group_by("user_id")
         .agg(pl.col("timestamp").max().alias("_cutoff"))
     )
-    visible = pl.col("timestamp") < pl.col("_cutoff")
-    history = events.join(
+    joined = events.join(
         cutoff, on="user_id", how="left", maintain_order="left"
-    ).select(
-        [
-            pl.when(visible)
-            .then(pl.col(field))
-            .otherwise(pl.lit(0).cast(dtype))
-            .alias(field)
-            for field, dtype in events.collect_schema().items()
-        ]
     )
+    schema = events.collect_schema()
+    if training:
+        visible = pl.col("timestamp") < pl.col("_cutoff")
+        history = joined.select(
+            [
+                pl.when(visible)
+                .then(pl.col(field))
+                .otherwise(pl.lit(0).cast(dtype))
+                .alias(field)
+                for field, dtype in schema.items()
+            ]
+        )
+    else:
+        # Formal evaluation keeps history features strictly before each request
+        # (bounded by history_end) but never exposes held-out outcome columns.
+        hidden = pl.col("_cutoff").is_null() | (
+            pl.col("timestamp") >= pl.col("_cutoff")
+        )
+        history = joined.select(
+            [
+                pl.when(hidden)
+                .then(pl.lit(0).cast(schema[field]))
+                .otherwise(pl.col(field))
+                .alias(field)
+                if field in outcomes
+                else pl.col(field)
+                for field in schema
+            ]
+        )
     history.sink_parquet(dst / "events.parquet")
     if training:
         samples = pl.scan_parquet(source / "samples_train.parquet").with_row_index(
