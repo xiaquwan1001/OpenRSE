@@ -52,7 +52,7 @@ def classify_api_error(exc: Exception) -> ApiRequestError:
         category, hint = "upstream_service", "The gateway or upstream model returned a server error."
     fields = [name for name in ("max_tokens", "max_completion_tokens", "temperature", "reasoning_content",
                                "reasoning_effort", "tool_choice", "tools", "messages", "stream")
-              if name in description]
+              if re.search(r"\b" + re.escape(name) + r"\b", description)]
     return ApiRequestError({"category": category, "http_status": status,
                             "mentioned_parameters": fields, "hint": hint})
 
