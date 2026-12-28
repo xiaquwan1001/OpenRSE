@@ -68,12 +68,15 @@ class ResearchOrchestrator:
         check_executor_platform(self.config.scenario)
         if not baseline_only:
             check_model(self.config)
-        local_runtime = check_task_runtime(self.config, baseline_only=baseline_only)
         if self.config.prepare_root is not None:
             from openrse.tasks.autorse.prepare import prepare_for_run
 
+            # Preparation may replace the task interpreter and bind the concrete
+            # protocol. Probe the runtime only after that binding so the persisted
+            # identity belongs to the worker that will actually execute the task.
             self.config = prepare_for_run(self.config)
             selected_methods = self.registry.selected(self.config, baseline_only=baseline_only)
+        local_runtime = check_task_runtime(self.config, baseline_only=baseline_only)
         adapter = get_adapter(self.config.scenario.adapter)
         task = adapter.inspect(self.config.scenario)
         if task.get("ready") is False:

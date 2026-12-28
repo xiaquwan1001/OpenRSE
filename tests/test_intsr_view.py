@@ -109,6 +109,15 @@ class TestIntsrView(unittest.TestCase):
         load_views().build_view("intsr", self.source, out, training=training)
         return out / "train_data"
 
+    def test_candidate_entrypoint_rejects_excluded_workspace_directory(self):
+        from openrse.contracts import ExecutionSpec
+
+        with self.assertRaises(ValueError):
+            ExecutionSpec(entrypoint="runs/train.py")
+        with self.assertRaises(ValueError):
+            ExecutionSpec(entrypoint="artifacts/check.py")
+        self.assertEqual(ExecutionSpec(entrypoint="scripts/train.py").entrypoint, "scripts/train.py")
+
     def test_formal_view_keeps_all_events_strictly_before_cutoff(self):
         import numpy as np
 

@@ -71,6 +71,12 @@ class ExecutionSpec(Contract):
             value = value.replace("\\", "/")
             if not value or PurePosixPath(value).is_absolute() or PureWindowsPath(value).drive or ".." in value.split("/") or ":" in value:
                 raise ValueError("Execution entrypoint must be a candidate-relative path")
+            # Keep this contract aligned with source_digest()/copy_workspace().
+            # Excluded directories are not part of the measured source identity
+            # and cannot be reproduced from the final export.
+            from openrse.runtime.workspace import EXCLUDED_DIRECTORIES
+            if any(part in EXCLUDED_DIRECTORIES for part in PurePosixPath(value).parts):
+                raise ValueError("Execution entrypoint must be part of the exported candidate source")
         return value
 
 

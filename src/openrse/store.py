@@ -200,7 +200,12 @@ class RunStore:
             raise ValueError("Promotion margin must be finite and nonnegative")
         if (result.get("status") != "success" or result.get("checks_passed") is not True
                 or result.get("kind") not in {"baseline", "formal"}
-                or result.get("protocol_id") != protocol_id):
+                or result.get("protocol_id") != protocol_id
+                or result.get("disposition") != "measured"):
+            return False
+        code_version = result.get("code_version")
+        if (not isinstance(code_version, str) or not code_version
+                or result.get("evaluated_code_version") != code_version):
             return False
         value = result.get("metrics", {}).get(metric)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
