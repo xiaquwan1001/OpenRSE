@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from openrse.methods import build_registry
-from openrse.config import check_model, load_config, save_config
+from openrse.config import check_model, load_archived_config, load_config, save_config
 from openrse.contracts import AppConfig
 from openrse.runtime.llm import redact
 from openrse.store import RunStore
@@ -70,13 +70,19 @@ def launch_files(directory):
 def summarize(directory, raw=None, *, run_id=None):
     raw = read_run(directory) if raw is None else raw
     state = raw["state"]
-    config = state.get("config", {})
+    config = state.get("config") or {}
     if not config:
-        requested = launch_files(directory) / "config.requested.yaml"
-        if requested.is_file():
-            config = load_config(requested).model_dump(mode="json")
-    scenario = config.get("scenario", {})
-    summary = state.get("summary", {})
+        for candidate in (directory / "config.resolved.yaml",
+                          launch_files(directory) / "config.requested.yaml"):
+            if candidate.is_file():
+                config = load_archived_config(candidate).model_dump(mode="json")
+                break
+    if not config and (directory / "acceptance.request.json").is_file():
+        config = json_file(directory / "acceptance.request.json").get("config") or {}
+    scenario = config.get("scenario") or {}
+    # Recovery archives the prior summary and intentionally leaves summary=None
+    # while the controller resumes. Treat it as an empty active summary.
+    summary = state.get("summary") or {}
     status = state.get("status", "queued")
     if summary.get("stop_reason") == "cancelled":
         status = "stopped"
@@ -90,16 +96,17 @@ def summarize(directory, raw=None, *, run_id=None):
             status = "interrupted"
     if not summary and launch and status in {"queued", "running"} and not process_alive(launch.get("pid")):
         status = "interrupted"
-    baseline = state.get("result:baseline", {})
+    baseline = state.get("result:baseline") or {}
+    champion = state.get("champion") or {}
     metric = scenario.get("metric", "score")
     return {"id": run_id or directory.name, "task": scenario.get("task_id", "初始化中"),
         "goal": scenario.get("goal") or scenario.get("task_id", ""), "adapter": scenario.get("adapter"),
         "status": status, "metric": metric, "direction": scenario.get("direction", "max"),
-        "protocol": scenario.get("protocol_id"), "model": config.get("model", {}).get("model_name") or "fake",
-        "mode": state.get("run_mode", "research"), "planned_rounds": config.get("budget", {}).get("max_rounds", 0),
-        "baseline": baseline.get("metrics", {}).get(metric),
-        "champion": state.get("champion", {}).get("metrics", {}).get(metric),
-        "budget": state.get("budget", {}), "summary": summary,
+        "protocol": scenario.get("protocol_id"), "model": (config.get("model") or {}).get("model_name") or "fake",
+        "mode": state.get("run_mode", "research"), "planned_rounds": (config.get("budget") or {}).get("max_rounds", 0),
+        "baseline": (baseline.get("metrics") or {}).get(metric),
+        "champion": (champion.get("metrics") or {}).get(metric),
+        "budget": state.get("budget") or {}, "summary": summary,
         "updated_at": raw.get("events", [])[-1]["timestamp"] if raw.get("events") else directory.stat().st_mtime}
 
 
@@ -127,6 +134,31 @@ def process_alive(pid):
         return False
 
 
+def budget_account_owner(path):
+    """Return the owning study when this directory is only its shared budget ledger."""
+    if path.name != "budget" or not (path / "state.sqlite").is_file():
+        return None
+    parent = path.parent
+    if not ((parent / "acceptance.json").is_file() or (parent / ".acceptance-owner").is_file()):
+        return None
+    try:
+        with RunStore(path, create=False) as store:
+            owner = store.get("budget_owner")
+    except (OSError, sqlite3.Error):
+        return parent.resolve()
+    return Path(owner).resolve() if owner else parent.resolve()
+
+
+def acceptance_owner(path):
+    owner = path / ".acceptance-owner"
+    if not owner.is_file():
+        return None
+    try:
+        return Path(owner.read_text(encoding="utf-8").strip()).resolve()
+    except (OSError, ValueError):
+        return path.resolve()
+
+
 def list_runs(root):
     results = []
     runs_root = (root / "runs").resolve()
@@ -146,7 +178,16 @@ def list_runs(root):
         if path == runs_root:
             continue
         try:
-            if (path / "state.sqlite").is_file() or (launch_files(path) / "config.requested.yaml").is_file():
+            if budget_account_owner(path) is not None:
+                children.clear()
+                continue
+            owner = acceptance_owner(path)
+            if owner is not None and owner != path.resolve():
+                # Non-main acceptance phases are shown through their owner study.
+                children.clear()
+                continue
+            if ((path / "state.sqlite").is_file() or (launch_files(path) / "config.requested.yaml").is_file()
+                    or (path / "acceptance.json").is_file()):
                 children.clear()
                 results.append(summarize(path, run_id=path.relative_to(runs_root).as_posix()))
         except (ValueError, OSError, sqlite3.Error):
@@ -157,15 +198,23 @@ def list_runs(root):
 def artifact_text(directory, relative):
     if relative == "worker.log":
         directory = launch_files(directory)
+    directory = directory.resolve()
     path = (directory / relative).resolve()
     if not path.is_relative_to(directory) or path.suffix.lower() not in TEXT_TYPES or not path.is_file():
         raise ValueError("找不到可预览的文本产物")
+    size = path.stat().st_size
     with path.open("rb") as stream:
-        if path.suffix == ".log" and path.stat().st_size > 64000:
+        if path.suffix.lower() == ".log" and size > 64000:
             stream.seek(-64000, os.SEEK_END)
             stream.readline()
-        content = stream.read(64000)
-    return {"path": relative, "text": content.decode("utf-8", errors="replace"), "partial": path.stat().st_size > len(content)}
+            content = stream.read(64000)
+            if not content:
+                # A single long line has no newline to skip; keep its tail instead of previewing nothing.
+                stream.seek(-64000, os.SEEK_END)
+                content = stream.read(64000)
+        else:
+            content = stream.read(64000)
+    return {"path": relative, "text": content.decode("utf-8", errors="replace"), "partial": size > len(content)}
 
 
 def workflow(root, name, number=None, node="resolve_scope"):
@@ -312,6 +361,31 @@ def task_catalog(root):
         except ValueError:
             continue
     return tasks
+
+
+def request_stop(root, name):
+    directory = run_path(root, name)
+    if summarize(directory)["status"] not in {"running", "queued"}:
+        raise ValueError("这次研究没有运行中的任务")
+    report = json_file(directory / "acceptance.json")
+    targets = []
+    if report:
+        for phase in report["phases"]:
+            target = run_path(root, name if phase["label"] == "main" else name + "-" + phase["label"])
+            if (target / ".acceptance-owner").read_text(encoding="utf-8") != str(directory):
+                raise ValueError("阶段目录属于另一次研究")
+            if phase["status"] in {"pending", "running"}:
+                targets.append(target)
+        targets.append(directory)
+    else:
+        request = launch_files(directory) / "config.requested.yaml"
+        if request.exists() and load_config(request).acceptance:
+            raise ValueError("研究阶段正在初始化，请在阶段创建后停止")
+        targets.append(directory)
+    # Validate every phase before committing any cancellation marker.
+    for target in targets:
+        (target / "cancel.requested").touch()
+    return {"message": "已请求停止；当前 API 请求返回后结束，训练进程会取消"}
 
 
 class Workbench:
@@ -503,25 +577,7 @@ def make_server(root, port=8517):
                 elif self.path == "/api/start":
                     self.reply(workbench.start(data))
                 elif self.path == "/api/stop":
-                    directory = run_path(root, data["run"])
-                    if summarize(directory)["status"] not in {"running", "queued"}:
-                        raise ValueError("这次研究没有运行中的任务")
-                    report = json_file(directory / "acceptance.json")
-                    if report:
-                        (directory / "cancel.requested").touch()
-                        for phase in report["phases"]:
-                            target = run_path(root, data["run"] if phase["label"] == "main"
-                                              else data["run"] + "-" + phase["label"])
-                            if (target / ".acceptance-owner").read_text(encoding="utf-8") != str(directory):
-                                raise ValueError("阶段目录属于另一次研究")
-                            if phase["status"] in {"pending", "running"}:
-                                (target / "cancel.requested").touch()
-                    else:
-                        request = launch_files(directory) / "config.requested.yaml"
-                        if request.exists() and load_config(request).acceptance:
-                            raise ValueError("研究阶段正在初始化，请在阶段创建后停止")
-                        (directory / "cancel.requested").touch()
-                    self.reply({"message": "已请求停止；当前 API 请求返回后结束，训练进程会取消"})
+                    self.reply(request_stop(root, data["run"]))
                 else:
                     self.reply({"error": "未知操作"}, 404)
             except (ValueError, KeyError, OSError, NotImplementedError) as exc:

@@ -14,7 +14,7 @@ export type RunStatus =
 export interface RunBudget {
   calls?: number
   tokens?: number
-  cost?: number
+  known_cost?: number
   unknown_cost_calls?: number
   max_calls?: number
   max_rounds?: number
@@ -169,10 +169,10 @@ export interface TaskTemplate {
 export interface PreflightResponse {
   ok: boolean
   task: string
-  methods: Record<string, unknown>
+  methods: unknown[]
   schedule: {
     assigned_methods: string[]
-    phases: { label: string; rounds: number; methods: Record<string, unknown> }[]
+    phases: { label: string; rounds: number; methods: unknown[] }[]
   }
   budget: Record<string, unknown>
   definition: Record<string, unknown>
