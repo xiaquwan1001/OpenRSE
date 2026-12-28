@@ -292,6 +292,14 @@ def prepare(root, task, python, archive=None, *, config=None):
     return get_adapter(task).prepare(root, env, python, archive, config=config)
 
 
+def prepared_task_id(scenario):
+    """Settings tasks bind their ID to the dataset; TIGER keeps the configured ID."""
+    task = scenario.adapter
+    if task == "tiger" or task not in SPECS:
+        return scenario.task_id
+    return f"{task}-{SPECS[task].DATASET}"
+
+
 def prepare_settings_task(root, env, python, archive, spec, *, config=None):
     """Materialize the bounded model.json workspace described by the selected task."""
     task = spec.TASK
@@ -378,7 +386,7 @@ def prepare_settings_task(root, env, python, archive, spec, *, config=None):
             "prepared_sha256": data["prepared_sha256"], "protocol_id": data["protocol_id"],
             "preparation_sha256": preparation_fingerprint(),
         })
-    scenario.task_id = task + "-" + spec.DATASET
+    scenario.task_id = prepared_task_id(scenario)
     scenario.repository = workspace
     scenario.python = str(python)
     scenario.task_manifest = manifest

@@ -87,6 +87,9 @@ def preview_definition(config: AppConfig):
     from openrse.tasks.autorse.source import PROTECTED, SOURCE_PATTERNS
     scenario = config.scenario
     definition = scenario.model_dump(mode="json")
+    if config.prepare_root:
+        from openrse.tasks.autorse.prepare import prepared_task_id
+        definition["task_id"] = prepared_task_id(scenario)
     manifest = scenario.task_manifest
     prepared_data = None
     source = scenario.source_mode == "source"
@@ -194,11 +197,13 @@ def validate_inputs(config, leaves, *, checkpoint_from_prior=False):
         return
     if config.prepare_root:
         preview = preview_definition(config)
+        task_id = preview["task_id"]
         protocol = preview["protocol_id"] if preview["protocol_binding"] == "prepared_manifest" else None
     else:
+        task_id = scenario.task_id
         protocol = scenario.protocol_id
     if config.memory_source:
-        protocol, _ = read_memory(config.memory_source, scenario.task_id, protocol)
+        protocol, _ = read_memory(config.memory_source, task_id, protocol)
     if config.research_checkpoint and (training or generation):
         model = read_checkpoint(config.research_checkpoint, protocol)
         protocol = model["protocol"]
