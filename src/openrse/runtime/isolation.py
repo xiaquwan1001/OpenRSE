@@ -195,7 +195,18 @@ def check_source_runtime(*, gpu):
         raise ValueError(f"Source isolation unavailable: {exc}") from exc
 
 
-def run_isolated(argv, mounts, *, cwd, gpu, env=None, timeout=None, capture_output=False, check=True, image=None):
+def gpu_device(device):
+    """Map a logical gpu:N device to the host index accepted by Docker."""
+    if not isinstance(device, str) or not re.fullmatch(r"gpu:(0|[1-9][0-9]*)", device):
+        raise ValueError("GPU device must use the gpu:N form")
+    index = int(device.split(":", 1)[1])
+    if index > 63:
+        raise ValueError("GPU device index is out of range")
+    return index
+
+
+def run_isolated(argv, mounts, *, cwd, gpu, env=None, timeout=None, capture_output=False, check=True, image=None,
+                 device=None):
     """Mount only task material. A missing engine, image or GPU always fails closed."""
     if not argv or not all(isinstance(arg, str) and "\0" not in arg for arg in argv):
         raise ValueError("An explicit guest argument vector is required.")
@@ -211,7 +222,12 @@ def run_isolated(argv, mounts, *, cwd, gpu, env=None, timeout=None, capture_outp
              "--user", f"{os.getuid()}:{os.getgid()}" if os.name == "posix" else "0:0",
              "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1"]
     if gpu:
-        flags.extend(["--gpus", "all"])
+        if device is None:
+            flags.extend(["--gpus", "all"])
+        else:
+            flags.extend(["--gpus", f"device={gpu_device(device)}"])
+    elif device is not None:
+        raise ValueError("A GPU device was requested for a CPU-only isolated run")
     mounted = set()
     for mount in mounts:
         guest = _guest_path(mount.guest)

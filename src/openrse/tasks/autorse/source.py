@@ -29,6 +29,17 @@ PROTECTED = {
     ),
 }
 RESERVED = {"datasets", "artifacts", "working", "outputs", "runs", "__pycache__"}
+# Runtime helper modules are imported by bare name from candidate-visible
+# sys.path entries. Candidates must not add or replace files that could shadow them.
+TRUSTED_HELPERS = frozenset({
+    "execution_support", "loaded", "sampling", "worker", "isolated_worker",
+    "provenance", "execution", "settings", "source",
+})
+
+
+def is_trusted_helper(name):
+    return any(part in TRUSTED_HELPERS or Path(part).stem in TRUSTED_HELPERS
+               for part in Path(name).parts)
 
 
 def workspace_tools():
@@ -76,6 +87,7 @@ def check_changes(task, parent, candidate, permissions):
         reserved = any(part.startswith(".") or part in RESERVED for part in parts)
         if (
             reserved
+            or is_trusted_helper(name)
             or allowed(name, PROTECTED[task])
             or not allowed(name, permissions or SOURCE_PATTERNS)
         ):
@@ -93,6 +105,8 @@ def editable_files(task, root, permissions=None, *, suffixes=None):
     for name, path in sorted(files(root).items()):
         parts = Path(name).parts
         if any(part.startswith(".") or part in RESERVED for part in parts):
+            continue
+        if is_trusted_helper(name):
             continue
         if allowed(name, PROTECTED[task]) or not allowed(name, permissions or SOURCE_PATTERNS):
             continue

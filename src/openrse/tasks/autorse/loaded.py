@@ -150,9 +150,13 @@ if __name__ == "__main__":
     recorder.training["candidate_argv"] = [script, *args]
     sampling = None
     if os.environ.get("OPENRSE_STAGE") == "train":
+        # Prepared training loops call execution_support helpers even when no
+        # execution request is present. Import the trusted module before candidate
+        # paths enter sys.path so candidate files cannot shadow the bare import.
+        import execution_support
         if os.environ.get("OPENRSE_EXECUTION"):
-            from execution_support import install_budget
-            recorder.execution = install_budget(json.loads(os.environ["OPENRSE_EXECUTION"]), os.environ["OPENRSE_EXECUTION_TASK"])
+            recorder.execution = execution_support.install_budget(
+                json.loads(os.environ["OPENRSE_EXECUTION"]), os.environ["OPENRSE_EXECUTION_TASK"])
             if recorder.execution.task == "hstu":
                 from torch.utils.data import DataLoader
                 original_init = DataLoader.__init__

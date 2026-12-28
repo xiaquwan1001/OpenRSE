@@ -122,7 +122,7 @@ def container_child(runner, task_worker, source, scratch, projection, weights, s
         mounts.append(runner.Mount(weights, "/weights"))
     run = runner.run_isolated(
         ["python", "-I", f"/runner/{task}/worker.py", "isolated-child", stage, kind],
-        mounts, cwd="/trial", gpu=True,
+        mounts, cwd="/trial", gpu=True, device=os.environ.get("OPENRSE_DEVICE"),
         env={**env, "OPENRSE_INPUT": "/input", "OPENRSE_WEIGHTS": "/weights",
              "OPENRSE_CANDIDATE_ROOT": "/trial/base", "OPENRSE_LOAD_RECEIPT": "/trial/loaded.json"},
     )
@@ -140,6 +140,9 @@ def local_child(task_worker, source, scratch, projection, weights, stage, kind, 
     child_env = {**inherited, **env, "OPENRSE_EXECUTOR": "local", "OPENRSE_INPUT": str(projection),
                  "PYTHONDONTWRITEBYTECODE": "1", "OPENRSE_CANDIDATE_ROOT": str(base),
                  "OPENRSE_LOAD_RECEIPT": str(scratch / "loaded.json")}
+    device = os.environ.get("OPENRSE_DEVICE")
+    if device:
+        child_env["CUDA_VISIBLE_DEVICES"] = str(isolation().gpu_device(device))
     if weights is not None:
         child_env["OPENRSE_WEIGHTS"] = str(weights)
     subprocess.run([sys.executable, "-I", "-B", str(task_worker), "isolated-child", stage, kind],

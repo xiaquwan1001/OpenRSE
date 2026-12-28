@@ -391,7 +391,7 @@ def prepare_settings_task(root, env, python, archive, spec, *, config=None):
     scenario.python = str(python)
     scenario.task_manifest = manifest
     scenario.protocol_id = execution_protocol_id(data["protocol_id"], getattr(scenario, "execution", None))
-    scenario.device = "gpu:0"
+    scenario.device = scenario.device or "gpu:0"
     restriction = "Only change model.json within the declared action space."
     if scenario.source_mode == "source":
         scenario.constraints = [item for item in scenario.constraints if item != restriction]

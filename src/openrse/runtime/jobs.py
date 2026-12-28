@@ -192,10 +192,12 @@ class LocalJobRunner:
         except FileExistsError as exc:
             raise InterruptedJobError("A command is already being submitted in this directory") from exc
 
-        private = self.secret_names | {"OPENRSE_EXECUTOR", "OPENRSE_LOCAL_RUNTIME",
+        private = self.secret_names | {"OPENRSE_EXECUTOR", "OPENRSE_LOCAL_RUNTIME", "OPENRSE_DEVICE",
                                       "OPENRSE_FROZEN_AGENT_IMAGE", "OPENRSE_FROZEN_RESEARCH_IMAGE"}
         env = {k:v for k,v in os.environ.items() if k not in private}
         env.update(frozen_images)
+        if self.device:
+            env["OPENRSE_DEVICE"] = self.device
         if host:
             env.update(OPENRSE_EXECUTOR="local", OPENRSE_LOCAL_RUNTIME=json.dumps(host))
         elif frozen_images:

@@ -354,7 +354,7 @@ def launch_child(stage, source, view, scratch, recipe):
             "--output", "/job", "--manifest", "/recipe.json"]
     try:
         result = run_isolated(argv, mounts, cwd="/source", gpu=True,
-                              env=env)
+                              device=os.environ.get("OPENRSE_DEVICE"), env=env)
     except subprocess.CalledProcessError as exc:
         if exc.returncode==65:
             raise InvalidCandidate(f"TIGER candidate {stage} process failed; inspect the isolated job log") from exc
