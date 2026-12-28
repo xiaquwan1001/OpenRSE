@@ -164,6 +164,10 @@ class RunStore:
         self._writeable()
         if not update_id:
             raise ValueError("update_id must not be empty")
+        records = list(records)
+        if not records:
+            # An empty import/update must not advance memory_version or journal a phantom update.
+            return False
         with self.connection:
             if self.connection.execute(
                 "SELECT 1 FROM memory_updates WHERE update_id=?", (update_id,)
@@ -188,6 +192,29 @@ class RunStore:
     def memories(self) -> list[dict[str, Any]]:
         rows = self.connection.execute("SELECT record FROM memories ORDER BY rowid").fetchall()
         return [json.loads(row["record"]) for row in rows]
+
+    def capability_hashes(self) -> dict[str, str]:
+        """Expected sha256 for every published or inherited capability artifact."""
+        hashes = {}
+        for (value,) in self.connection.execute(
+                "SELECT value FROM state WHERE key LIKE 'capability_publication:%'"):
+            publication = json.loads(value)
+            for key, digest in (publication.get("hashes") or {}).items():
+                hashes[str(Path(key).resolve())] = digest
+        lineage = self.get("continuation") or {}
+        for relative, digest in (lineage.get("capability_hashes") or {}).items():
+            hashes[str((self.run_dir / relative).resolve())] = digest
+        return hashes
+
+    def verify_capability_artifact(self, path):
+        """Reject capability files changed after their recorded publication."""
+        path = Path(path)
+        expected = self.capability_hashes().get(str(path.resolve()))
+        if expected is None:
+            return
+        from openrse.runtime.workspace import file_digest
+        if not path.is_file() or file_digest(path) != expected:
+            raise ValueError(f"Published capability artifact changed: {path}")
 
     def update_champion(
         self, result: dict[str, Any], direction: str, metric: str, protocol_id: str, *, min_gain: float = 0.0

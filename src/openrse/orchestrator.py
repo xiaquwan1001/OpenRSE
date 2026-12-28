@@ -473,11 +473,15 @@ class ResearchOrchestrator:
                     self._record_trial(store, ResearchContext.model_validate(original_ctx),
                                        ExperimentPlan.model_validate(plan), ExperimentResult.model_validate(raw))
                     previous = store.get(f"round:{prior_round}:observation")
+        capabilities = store.get("capabilities", {})
+        for update in capabilities.values():
+            for path in (update.get("artifacts") or {}).values():
+                store.verify_capability_artifact(path)
         return ResearchContext(run_dir=self.run_dir, round_id=round_id, scenario=self.config.scenario,
             champion=ExperimentResult.model_validate(champion) if champion else None,
             previous_trial=TrialObservation.model_validate(previous) if previous else None,
             memories=memories, memory_version=store.get("memory_version", 0),
-            capabilities=store.get("capabilities", {}))
+            capabilities=capabilities)
 
     def _export(self, store, reason):
         champion_data = store.get("champion")

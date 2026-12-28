@@ -83,21 +83,77 @@ def context_packet(goal: str, context: dict[str, Any], output_path: Path, task_i
     )
 
 
+_PRIORITY_KEYS = frozenset({
+    "task", "task_id", "goal", "role", "protocol", "protocol_id", "metric",
+    "direction", "constraints", "required_checks", "schema", "definition",
+    "scenario", "required_feasibility_schema_in_data_result",
+})
+
+
+def _context_size(value):
+    return len(json.dumps(value, default=str, ensure_ascii=False))
+
+
 def bounded_context(context, role, limit=32000):
     """Keep hard constraints intact; bound repeated evidence when the role packet grows."""
-    if len(json.dumps(context,default=str,ensure_ascii=False)) <= limit:
+    if _context_size(context) <= limit:
         return context
-    def shorten(value, key):
-        if isinstance(value,dict):
-            result = {k:shorten(v,k) for k,v in value.items()}
-            for field in ("excerpt", "text"):
-                if isinstance(value.get(field), str) and len(result[field]) < len(value[field]):
-                    result["excerpt_truncated" if field == "excerpt" else "truncated"] = True
+    special_caps = {"excerpt": 1200 if role == "repo_analyzer" else 800,
+                    "text": 1200 if role == "repo_analyzer" else 800,
+                    "summary": 800, "interpretation": 800, "recommendation": 800}
+
+    def trim(value, key, max_string, max_items, max_keys):
+        if isinstance(value, dict):
+            entries = list(value.items())
+            omitted = 0
+            if max_keys is not None and len(entries) > max_keys:
+                priority = [item for item in entries if item[0] in _PRIORITY_KEYS]
+                rest = [item for item in entries if item[0] not in _PRIORITY_KEYS]
+                entries = priority + rest[:max(0, max_keys - len(priority))]
+                omitted = len(value) - len(entries)
+            result = {}
+            for name, item in entries:
+                result[name] = trim(item, name, max_string, max_items, max_keys)
+            for field, flag in (("excerpt", "excerpt_truncated"), ("text", "truncated")):
+                old = value.get(field)
+                new = result.get(field)
+                if isinstance(old, str) and isinstance(new, str) and len(new) < len(old):
+                    result[flag] = True
+            if omitted:
+                result["_omitted_keys"] = omitted
             return result
-        if isinstance(value,list):
-            selected=value[-6:] if key=="memories" else value[:8] if key in {"sources","diagnostics","feedback"} else value
-            return [shorten(v,key) for v in selected]
-        if isinstance(value,str) and key in {"excerpt","text","summary","interpretation","recommendation"}:
-            return value[:1200 if role=="repo_analyzer" else 800]
+        if isinstance(value, list):
+            if max_items is None:
+                selected = value
+            elif key == "memories":
+                selected = value[-min(6, max_items):] if max_items else []
+            elif key in {"sources", "diagnostics", "feedback"}:
+                selected = value[:min(8, max_items)] if max_items else []
+            else:
+                selected = value[:max_items]
+            return [trim(item, "", max_string, max_items, max_keys) for item in selected]
+        if isinstance(value, str):
+            if key in special_caps:
+                cap = special_caps[key] if max_string is None else min(special_caps[key], max_string)
+            else:
+                cap = max_string
+            return value[:cap] if cap is not None and len(value) > cap else value
         return value
-    return shorten(context,"")
+
+    # Progressive caps keep the invariant without discarding identity/constraint keys.
+    for max_string, max_items, max_keys in (
+        (4000, 64, None), (2000, 32, 256), (1000, 16, 64),
+        (400, 8, 32), (120, 4, 16), (0, 0, 8),
+    ):
+        result = trim(context, "", max_string, max_items, max_keys)
+        if _context_size(result) <= limit:
+            return result
+    # Last-resort compact preview for pathological structures (for example huge keys).
+    encoded = json.dumps(result, default=str, ensure_ascii=False)
+    budget = max(0, limit - 64)
+    while budget > 0:
+        candidate = {"truncated": True, "preview": encoded[:budget]}
+        if _context_size(candidate) <= limit:
+            return candidate
+        budget //= 2
+    return {"truncated": True}

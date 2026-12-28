@@ -103,7 +103,11 @@ def active_rules(services, ctx):
     capability = ctx.capabilities.get("research_tools")
     if capability is None:
         return []
-    report = json.loads(capability.artifacts["report"].read_text(encoding="utf-8"))
+    report_path = capability.artifacts["report"]
+    verifier = getattr(services.store, "verify_capability_artifact", None)
+    if verifier is not None:
+        verifier(report_path)
+    report = json.loads(report_path.read_text(encoding="utf-8"))
     if report.get("protocol") != ctx.scenario.protocol_id:
         return []
     if report.get("format_version", 1) == 1:

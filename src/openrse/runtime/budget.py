@@ -250,7 +250,22 @@ class BudgetLedger:
             self.account._set("call:" + key, {**call_context.get(), "call_id": key, "phase": self.phase,
                 "budget_round": round_id, "budget_scopes": self._scope_keys(),
                 "role": role, "status": "unknown", "started": self.clock()})
-        self._sync_local(key)
+        try:
+            self._sync_local(key)
+        except BaseException:
+            # The attempt is already committed in the shared account. Mark it
+            # settled-unknown so callers do not see a permanent in-flight call
+            # whose key was lost by the local sync failure.
+            try:
+                with self._transaction():
+                    item = self.account.get("call:" + key)
+                    if item and item.get("status") == "unknown":
+                        self.account._set("call:" + key, item | {
+                            "status": "provider_error", "cost": None, "tokens": 0,
+                            "seconds": self.clock() - item["started"], "settlement_error": True})
+            except Exception:
+                pass
+            raise
         return key
 
     def end_provider(self, key, cost, tokens=0, status="returned"):

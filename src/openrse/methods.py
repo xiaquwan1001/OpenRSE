@@ -450,6 +450,21 @@ class MethodRegistry:
         return entries
 
 
+def canonical_input_sha256(request) -> str:
+    """Stable hash of a step request's semantic fields for checkpoint reuse checks."""
+    packet = {field.name: getattr(request, field.name) for field in fields(request)}
+
+    def encode(value):
+        if isinstance(value, BaseModel):
+            return value.model_dump(mode="json")
+        if isinstance(value, Path):
+            return str(value)
+        raise TypeError(f"Unsupported step input: {type(value).__name__}")
+
+    raw = json.dumps(packet, default=encode, sort_keys=True, allow_nan=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 class WorkflowStep(Generic[I, O]):
     name: str
     input_type: type[I]
@@ -475,6 +490,7 @@ class WorkflowStep(Generic[I, O]):
 
     def run(self, request: I, *, scope_id: str | None = None) -> O:
         request = self.input_adapter.validate_python(request, strict=True)
+        input_sha256 = canonical_input_sha256(request)
         self.restore_checkpoint(request, scope_id)
 
         def invoke():
@@ -487,7 +503,7 @@ class WorkflowStep(Generic[I, O]):
                 call_context.reset(token)
 
         raw = step(self.services.store, request.ctx.round_id, self.name, invoke,
-                   method=self.identity, scope_id=scope_id)
+                   method=self.identity, scope_id=scope_id, input_sha256=input_sha256)
         result = self.output_adapter.validate_python(raw)
         self.validate_result(request, result)
         return result

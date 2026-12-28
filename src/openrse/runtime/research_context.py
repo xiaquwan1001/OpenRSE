@@ -108,8 +108,11 @@ def research_context(services, ctx, plan=None, *, candidate_artifacts=None, sele
     for name, update in ctx.capabilities.items():
         values = {}
         for key, path in update.artifacts.items():
-            if Path(path).suffix == ".json" and Path(path).is_file() and Path(path).stat().st_size <= 256_000:
-                values[key] = json.loads(Path(path).read_text(encoding="utf-8"))
+            path = Path(path)
+            if hasattr(services.store, "verify_capability_artifact"):
+                services.store.verify_capability_artifact(path)
+            if path.suffix == ".json" and path.is_file() and path.stat().st_size <= 256_000:
+                values[key] = json.loads(path.read_text(encoding="utf-8"))
         capabilities[name] = {"version": update.version, "content": values}
     return {"goal": ctx.scenario.goal, "experiment_purpose": purpose, "repository": str(source.resolve()),
             "observation_capabilities": observation_capabilities(services.adapter, ctx.scenario),
