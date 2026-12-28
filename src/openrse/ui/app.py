@@ -253,10 +253,23 @@ def workflow(root, name, number=None, node="resolve_scope"):
     for key in ("implement_and_check", "run_training", "evaluate", "analyze_result"):
         scopes[key] = attempt_scope
     selected = {key: state.get(f"step:{scopes[key]}:{key}", {}) for key in NODES}
+    postprocess = state.get("postprocess:" + (active or f"exp-{round_id}")) or {}
+    recovered = set()
+    for key, ref in (postprocess.get("steps") or {}).items():
+        if key not in selected or selected[key].get("status") == "success":
+            continue
+        if not isinstance(ref, str) or not ref.startswith("step:"):
+            continue
+        checkpoint = state.get(ref)
+        if isinstance(checkpoint, dict) and checkpoint.get("status") == "success":
+            selected[key] = checkpoint
+            recovered.add(key)
     selected_events = [e for e in events if e["kind"] == "step" and e["details"].get("round_id") == round_id]
     statuses = {key: value.get("status", "pending") for key, value in selected.items()}
     for event in selected_events:
         details = event["details"]
+        if details.get("step") in recovered:
+            continue
         if details.get("details", {}).get("scope_id", round_id) == scopes.get(details["step"]):
             statuses[details["step"]] = details["status"]
     outputs = {key: value.get("output") for key, value in selected.items()}

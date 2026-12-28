@@ -135,8 +135,10 @@ def _collect(run_dir, phase, instances):
             scope = details.get("scope_id")
             if item["status"] != "success" or round_id == "000":
                 continue
+            active = store.get(f"round:{round_id}:active_plan", f"exp-{round_id}")
+            postprocess = store.get(f"postprocess:{active}") or {}
+            postprocess_keys = set((postprocess.get("steps") or {}).values())
             if source_contract:
-                active = store.get(f"round:{round_id}:active_plan", f"exp-{round_id}")
                 final = store.get(f"result:{active}", {})
                 if (final.get("kind") != "formal" or final.get("status") != "success"
                         or final.get("disposition") != "measured" or not final.get("attempts")):
@@ -154,9 +156,9 @@ def _collect(run_dir, phase, instances):
                     expected_scope = attempt_scope
                 else:
                     expected_scope = round_id
-                if scope != expected_scope:
+                if scope != expected_scope and f"step:{scope}:{item['step']}" not in postprocess_keys:
                     continue
-            elif scope != round_id:
+            elif scope != round_id and f"step:{scope}:{item['step']}" not in postprocess_keys:
                 continue
             method = details.get("method")
             if not method:

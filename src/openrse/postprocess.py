@@ -132,6 +132,12 @@ def interrupted_measurement(store, state, config, execution, rid, exp):
     return raw
 
 
+def _postprocess_complete(results):
+    return bool(results) and all(
+        result["status"] in {"completed", "already_complete"} for result in results
+    )
+
+
 def restore_controller_after_postprocess(orchestrator, store):
     """Archive the old export exactly once before normal resume runs remaining rounds."""
     pending = store.get("postprocess_continuation")
@@ -310,7 +316,8 @@ def postprocess(config, directory, *, registry=None):
                     updates=receipt.updates,
                 )
                 write_json(directory / "rounds" / round_id / "evolution.json", update)
-            execution._cached(raw, plan, workspace, location / "artifacts", scope)
+            final_raw = result.model_dump(mode="json")
+            execution._cached(final_raw, plan, workspace, location / "artifacts", scope)
             if pending_evolution and not store.get("summary"):
                 from openrse.orchestrator import ResearchOrchestrator
 
@@ -327,6 +334,7 @@ def postprocess(config, directory, *, registry=None):
                 "budget": ledger.snapshot(),
             }
             with store.connection:
+                store._set("result:" + exp, final_raw)
                 store._set(report_key, record)
                 store._event("postprocess_completed", {"experiment": exp, "steps": refs})
                 if pending_evolution:
@@ -341,6 +349,7 @@ def postprocess(config, directory, *, registry=None):
                             "evidence": [*observation["evidence"], report_key],
                         },
                     )
+            write_json(location / "result.json", final_raw)
             write_json(directory / "postprocess" / f"{exp}.json", record)
             results.append(record)
         previous = store.get("summary") or {}
@@ -375,7 +384,7 @@ def postprocess(config, directory, *, registry=None):
             "run_dir": str(directory),
             "postprocessed": results,
             "budget": ledger.snapshot(),
-            "complete": all(r["status"] in {"completed", "already_complete"} for r in results),
+            "complete": _postprocess_complete(results),
         }
         write_json(directory / "postprocess" / "summary.json", summary)
         return summary
